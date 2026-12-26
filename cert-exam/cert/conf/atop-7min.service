@@ -1,0 +1,9 @@
+[Unit]
+Description=atop log every 7 minutes
+
+[Service]
+ExecStart=ATOP_BIN -w /var/log/atop/atop-7min.log 420
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

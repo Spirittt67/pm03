@@ -1,0 +1,126 @@
+ОТЧЁТ
+Архипов Кирилл Сергеевич, группа 9КС-41
+Дата: ____________
+
+1. Стенд
+red1 (172.28.1.1) - Nginx reverse proxy, atop
+red2 (172.28.1.2) - Apache, сервер сертификации (CA)
+Имя сайта: max33.aitu. Записи в /etc/hosts на обеих машинах:
+172.28.1.1 red1.max33.aitu red1 max33.aitu
+172.28.1.2 red2.max33.aitu red2
+Имена машин задаются: hostnamectl set-hostname red1 (на второй red2)
+
+2. Центр сертификации (на red2, каталог /root/pki)
+
+Корневой сертификат:
+openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 -config ca.cnf -keyout ca.key -out ca.crt
+
+Для каждого сервера (h = red1, red2): ключ, запрос, подпись корневым сертификатом, проверка:
+openssl req -newkey rsa:2048 -nodes -subj "/CN=h.max33.aitu" -keyout h.key -out h.csr
+openssl x509 -req -sha256 -days 365 -in h.csr -CA ca.crt -CAkey ca.key -CAcreateserial -extfile h.ext -out h.crt
+openssl verify -CAfile ca.crt h.crt
+
+Раздача: red2.crt и red2.key - в /etc/httpd2/conf/pki/ на red2;
+red1.crt, red1.key и ca.crt копируются на red1 по scp, в /etc/nginx/ssl/.
+Корневой сертификат добавлен в доверенные на обеих машинах:
+cp ca.crt /etc/pki/ca-trust/source/anchors/max33-ca.crt
+update-ca-trust
+
+--- ca.cnf ---
+[req]
+prompt = no
+distinguished_name = dn
+x509_extensions = v3_ca
+[dn]
+CN = MAX33 Root CA
+[v3_ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+
+--- red1.ext ---
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:max33.aitu,DNS:red1.max33.aitu,DNS:red1
+authorityKeyIdentifier = keyid
+
+--- red2.ext ---
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:red2.max33.aitu,DNS:red2,DNS:max33.aitu,IP:172.28.1.2
+authorityKeyIdentifier = keyid
+
+3. Apache на red2 (HTTPS и веб-авторизация)
+Пакеты: apache2, apache2-mod_ssl
+Пользователь: admin, пароль 123
+printf 'admin:%s\n' "$(openssl passwd -apr1 123)" > /etc/httpd2/conf/htpasswd
+a2enmod ssl; a2enport https; a2ensite red2; systemctl restart httpd2
+
+--- /etc/httpd2/conf/sites-available/red2.conf ---
+<Location "/">
+    AuthType Basic
+    AuthName "Restricted"
+    AuthUserFile /etc/httpd2/conf/htpasswd
+    Require valid-user
+</Location>
+
+<VirtualHost *:443>
+    ServerName red2.max33.aitu
+    ServerAlias max33.aitu
+    DocumentRoot /var/www/html
+
+    SSLEngine on
+    SSLCertificateFile /etc/httpd2/conf/pki/red2.crt
+    SSLCertificateKeyFile /etc/httpd2/conf/pki/red2.key
+</VirtualHost>
+
+4. Nginx на red1 (reverse proxy)
+Запрос авторизации приходит от Apache и передаётся через прокси.
+
+--- /etc/nginx/sites-enabled.d/proxy.conf ---
+server {
+    listen 80;
+    server_name max33.aitu red1.max33.aitu;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name max33.aitu red1.max33.aitu;
+
+    ssl_certificate     /etc/nginx/ssl/red1.crt;
+    ssl_certificate_key /etc/nginx/ssl/red1.key;
+
+    location / {
+        proxy_pass https://red2.max33.aitu:443;
+        proxy_ssl_server_name on;
+        proxy_ssl_name red2.max33.aitu;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/pki/ca-trust/source/anchors/max33-ca.crt;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+
+5. atop на red1
+Служба atop-7min пишет состояние системы каждые 420 секунд (7 минут).
+systemctl daemon-reload; systemctl enable --now atop-7min
+Просмотр: atop -r /var/log/atop/atop-7min.log
+
+--- /etc/systemd/system/atop-7min.service (ATOP_BIN - путь из command -v atop) ---
+[Unit]
+Description=atop log every 7 minutes
+
+[Service]
+ExecStart=ATOP_BIN -w /var/log/atop/atop-7min.log 420
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+
+6. Проверка
+curl -I https://max33.aitu            -> 401 (нужен пароль, сертификат принят)
+curl -u admin:123 https://max33.aitu  -> страница
+curl -u admin:123 https://red2.max33.aitu -> та же страница напрямую с Apache
