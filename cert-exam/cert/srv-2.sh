@@ -31,7 +31,7 @@ printf 'admin:%s\n' "$(openssl passwd -apr1 123)" > /etc/httpd2/conf/htpasswd
 chmod 644 /etc/httpd2/conf/htpasswd
 cp conf/apache-red2.conf /etc/httpd2/conf/sites-available/red2.conf
 
-for m in ssl auth_basic authn_file authz_user; do a2enmod $m || true; done
+for m in authn_core authz_core ssl auth_basic authn_file authz_user; do a2enmod $m || true; done
 a2enport https
 a2ensite red2
 systemctl disable --now nginx 2>/dev/null || true
