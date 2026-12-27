@@ -1,0 +1,5 @@
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:red2.ignatov.aitu,DNS:red2,DNS:ignatov.aitu,IP:172.28.9.2
+authorityKeyIdentifier = keyid

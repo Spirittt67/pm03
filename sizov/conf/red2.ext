@@ -1,0 +1,5 @@
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:red2.sizov.aitu,DNS:red2,DNS:sizov.aitu,IP:172.28.20.2
+authorityKeyIdentifier = keyid
